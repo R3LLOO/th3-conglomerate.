@@ -1,10 +1,10 @@
-// The page every email link points to. It checks the one-time token and logs the person in.
-
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-const ALLOWED_TYPES: EmailOtpType[] = ["email", "magiclink", "invite"];
+// Every email link points here: the "You're in" invite and the "Reset password" email.
+// It checks the one-time token, logs the person in, and sends them to set a password.
+const ALLOWED_TYPES: EmailOtpType[] = ["invite", "recovery", "email", "magiclink"];
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
@@ -15,11 +15,10 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
     if (!error) {
-      return NextResponse.redirect(`${origin}/`);
+      const next = type === "invite" || type === "recovery" ? "/set-password" : "/auth/continue";
+      return NextResponse.redirect(`${origin}${next}`);
     }
   }
 
   return NextResponse.redirect(`${origin}/login?error=link`);
 }
-
-// This replaces the /auth/callback route from the earlier version of this guide. If you already created src/app/auth/callback/route.ts, delete that file.

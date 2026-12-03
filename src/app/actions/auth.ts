@@ -1,57 +1,90 @@
-// The Server Action the login form calls. It decides between "send a login link" and "save a request and email the owner", and always answers the same way.
-
 "use server";
 
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { notifyAdminOfRequest } from "@/lib/email";
+import { sendSetPasswordEmail } from "@/lib/account-email";
 
 const emailSchema = z.email().max(254);
+const passwordSchema = z
+  .string()
+  .min(10, "Use at least 10 characters.")
+  .max(72, "Use 72 characters or fewer.");
+
 const MAX_REQUEST_EMAILS_PER_HOUR = 10;
 const DOUBLE_CLICK_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 
-export async function requestLogin(rawEmail: string): Promise<{ error?: string }> {
-  const parsed = emailSchema.safeParse(rawEmail.trim().toLowerCase());
-  if (!parsed.success) return { error: "Enter a valid email address." };
-  const email = parsed.data;
+type Result = { error?: string };
 
+function parseEmail(raw: string) {
+  return emailSchema.safeParse(raw.trim().toLowerCase());
+}
+
+async function isInvited(email: string) {
   const admin = createAdminClient();
-  const { data: invited } = await admin
+  const { data } = await admin
     .from("invited_emails")
     .select("email")
     .eq("email", email)
     .maybeSingle();
+  return Boolean(data);
+}
 
-  if (invited) {
-    await sendLoginLink(email);
-  } else {
-    await recordAccessRequest(email);
+// /request-access: strangers ask to join. Members get no email from here.
+// Same answer either way, so nobody can test which emails are members.
+export async function requestAccess(rawEmail: string): Promise<Result> {
+  const parsed = parseEmail(rawEmail);
+  if (!parsed.success) return { error: "Enter a valid email address." };
+
+  if (!(await isInvited(parsed.data))) {
+    await recordAccessRequest(parsed.data);
   }
-
-  // Same answer either way, so nobody can test which emails are members.
   return {};
 }
 
-async function sendLoginLink(email: string) {
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithOtp({
-    email,
-    options: { shouldCreateUser: false }, // never create accounts from the login page
-  });
-  if (!error) return;
+// /forgot-password: only members get an email. Same answer either way.
+export async function requestPasswordReset(rawEmail: string): Promise<Result> {
+  const parsed = parseEmail(rawEmail);
+  if (!parsed.success) return { error: "Enter a valid email address." };
 
-  // On the invite list but no account yet (for example you, on your first login,
-  // or a friend you added straight to invited_emails): create the account and
-  // send the "Invite user" email instead.
-  const admin = createAdminClient();
-  const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(email);
-  if (inviteError) {
-    console.error("Sending login link failed", {
-      otp: error.message,
-      invite: inviteError.message,
-    });
+  if (await isInvited(parsed.data)) {
+    await sendSetPasswordEmail(parsed.data);
   }
+  return {};
+}
+
+// /set-password: the logged-in member chooses a password.
+export async function setPassword(password: string, confirm: string): Promise<Result> {
+  const parsed = passwordSchema.safeParse(password);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  if (password !== confirm) return { error: "The two passwords don't match." };
+
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  if (!data?.claims) {
+    return { error: "Your link has expired. Use \"Forgot password?\" to get a new one." };
+  }
+
+  const { error } = await supabase.auth.updateUser({
+    password,
+    data: { password_set: true }, // tells the proxy this member has a password
+  });
+  if (error) {
+    if (error.code === "weak_password") {
+      return { error: "That password is too easy to guess. Try a longer one." };
+    }
+    if (error.code === "same_password") {
+      return { error: "Choose a different password from your current one." };
+    }
+    console.error("Setting password failed", error);
+    return { error: "Couldn't save your password. Try again." };
+  }
+
+  // Get a fresh login token that includes password_set, then continue.
+  await supabase.auth.refreshSession();
+  redirect("/auth/continue");
 }
 
 async function recordAccessRequest(email: string) {
@@ -64,7 +97,7 @@ async function recordAccessRequest(email: string) {
     .eq("email", email)
     .maybeSingle();
 
-  // Same person pressed Continue twice in a row: one email is enough.
+  // Same person pressed the button twice in a row: one email is enough.
   if (
     existing?.status === "pending" &&
     now - new Date(existing.created_at).getTime() < DOUBLE_CLICK_WINDOW_MS

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Pages anyone can open without logging in.
 // "/auth" must be here, or the magic link can never finish logging you in.
-const PUBLIC_PATHS = ["/login", "/auth"];
+const PUBLIC_PATHS = ["/login", "/auth", "/request-access", "/forgot-password"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -38,11 +38,38 @@ export async function proxy(request: NextRequest) {
   const isPublic = PUBLIC_PATHS.some((p) => path.startsWith(p));
 
   if (!isLoggedIn && !isPublic) {
-    return redirectWithCookies(request, response, "/login");
+    const redirect = redirectWithCookies(request, response, "/login");
+    // Remember where they were going, so the login link brings them back here
+    // (for example the approval page link in a request email).
+    if (request.method === "GET") {
+      redirect.cookies.set("after_login", path + request.nextUrl.search, {
+        httpOnly: true,
+        sameSite: "lax",
+        maxAge: 60 * 30, // 30 minutes
+        path: "/",
+      });
+    }
+    return redirect;
   }
 
-  if (isLoggedIn && path.startsWith("/login")) {
+  // Only redirect normal page loads (GET). A form submitted from an old
+  // login tab is a POST; redirecting it breaks the form with an error.
+  if (isLoggedIn && path.startsWith("/login") && request.method === "GET") {
     return redirectWithCookies(request, response, "/");
+  }
+
+  // Members set a password once (from their "You're in" or "Reset password"
+  // link) before they can use the hub.
+  const claims = data?.claims as { user_metadata?: { password_set?: boolean } } | undefined;
+  const passwordSet = claims?.user_metadata?.password_set === true;
+  if (
+    isLoggedIn &&
+    !passwordSet &&
+    !isPublic &&
+    !path.startsWith("/set-password") &&
+    request.method === "GET"
+  ) {
+    return redirectWithCookies(request, response, "/set-password");
   }
 
   return response;

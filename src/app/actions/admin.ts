@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { isAdmin } from "@/lib/is-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { sendSetPasswordEmail } from "@/lib/account-email";
 
 const idSchema = z.uuid();
 
@@ -31,9 +32,9 @@ export async function approveRequest(requestId: string): Promise<void> {
     return;
   }
 
-  // 2. Create their account and send the "You're in" (Invite user) email.
-  const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(request.email);
-  if (inviteError) console.error("Approve: invite email failed", inviteError);
+  // 2. Email them a link to set their password ("You're in" for a new
+  //    account, "Reset password" if they had one before).
+  await sendSetPasswordEmail(request.email);
 
   // 3. Mark the request as approved.
   await admin
