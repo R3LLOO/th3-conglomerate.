@@ -5,6 +5,7 @@ import type { Member } from "@/lib/types";
 import { HubHeader } from "@/components/HubHeader";
 import { GymPanel } from "@/components/GymPanel";
 import { EventsPanel } from "@/components/EventsPanel";
+import { PhotosPanel } from "@/components/PhotoPanel";
 
 type ProfileRow = {
   id: string;
@@ -45,7 +46,7 @@ export default async function HubPage() {
       <HubHeader me={me} />
       <GymPanel members={members} />
       <EventsPanel members={members} currentUserId={userId} />
-      {/* PHOTOS GO HERE (Phase 12) */}
+      <PhotosPanel members={members} currentUserId={userId} />
     </main>
   );
 }
