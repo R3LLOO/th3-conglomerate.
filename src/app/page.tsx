@@ -1,17 +1,50 @@
-import Link from "next/link";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { parseAvatarConfig } from "@/lib/avatar";
+import type { Member } from "@/lib/types";
+import { HubHeader } from "@/components/HubHeader";
+import { GymPanel } from "@/components/GymPanel";
 
-export default async function Home() {
+type ProfileRow = {
+  id: string;
+  display_name: string;
+  vibe_status: string;
+  avatar_config: unknown;
+};
+
+export default async function HubPage() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
+  const userId = data?.claims?.sub;
+  if (!userId) redirect("/login");
+
+  const { data: rows, error } = await supabase
+    .from("profiles")
+    .select("id, display_name, vibe_status, avatar_config")
+    .order("display_name");
+  if (error) console.error("Loading profiles failed", error);
+
+  const members: Member[] = ((rows ?? []) as ProfileRow[]).map((r) => ({
+    id: r.id,
+    displayName: r.display_name,
+    vibeStatus: r.vibe_status,
+    avatar: parseAvatarConfig(r.avatar_config),
+  }));
+
+  // No profile yet: go design one.
+  const me = members.find((m) => m.id === userId);
+  if (!me) redirect("/onboarding");
+
+  // Has a profile but was removed from the invite list: sign out.
+  const { data: isMember } = await supabase.rpc("is_hub_member");
+  if (!isMember) redirect("/auth/signout?reason=invite");
 
   return (
-    <main className="space-y-4 p-8">
-      <p>Logged in as {data?.claims?.email ?? "unknown"}</p>
-      <Link href="/admin/requests" className="underline">Access requests</Link>
-      <form action="/auth/signout" method="post">
-        <button className="underline">Sign out</button>
-      </form>
+    <main className="mx-auto max-w-5xl space-y-10 p-6">
+      <HubHeader me={me} />
+      <GymPanel members={members} />
+      {/* EVENTS GO HERE (Phase 11) */}
+      {/* PHOTOS GO HERE (Phase 12) */}
     </main>
   );
 }
