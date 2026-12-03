@@ -4,6 +4,7 @@ import { parseAvatarConfig } from "@/lib/avatar";
 import type { Member } from "@/lib/types";
 import { HubHeader } from "@/components/HubHeader";
 import { GymPanel } from "@/components/GymPanel";
+import { EventsPanel } from "@/components/EventsPanel";
 
 type ProfileRow = {
   id: string;
@@ -43,7 +44,7 @@ export default async function HubPage() {
     <main className="mx-auto max-w-5xl space-y-10 p-6">
       <HubHeader me={me} />
       <GymPanel members={members} />
-      {/* EVENTS GO HERE (Phase 11) */}
+      <EventsPanel members={members} currentUserId={userId} />
       {/* PHOTOS GO HERE (Phase 12) */}
     </main>
   );
